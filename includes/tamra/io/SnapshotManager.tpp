@@ -53,11 +53,11 @@ TreeType SnapshotManager<TreeType>::readMetaAndRestore(std::istream& is) {
 // Read the snapshot metadata and merge the tree from an input stream
 template<typename TreeType>
 void SnapshotManager<TreeType>::readMetaAndMerge(std::istream& is, TreeType& tree) {
-  readMeta(is);
-  // Restore the tree from the input file stream
-  auto tree_to_merge = restore(is);
-  // Merge the restored tree with the current tree
-  tree.mergeWith(tree_to_merge);
+  tree.mergeWith(readMetaAndRestore(is));
+}
+template<typename TreeType>
+void SnapshotManager<TreeType>::readMetaAndMerge(std::istream& is, TreeType& tree, typename TreeType::ExtrapolationFunctionType extrapolation_function, typename TreeType::MergeFunctionType merge_function) {
+  tree.mergeWith(readMetaAndRestore(is), extrapolation_function, merge_function);
 }
 
 // Dump the tree metadata and data to a string representation

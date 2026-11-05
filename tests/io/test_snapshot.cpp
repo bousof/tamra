@@ -535,7 +535,7 @@ TEST_CASE("[core][manager][snapshot] Snapshot of a quadtree with cell data (rest
   core::manager::snapshot::check_cells_data(cell_b, B_restored);
 }
 
-TEST_CASE("[core][manager][snapshot] Stream callbacks with rank-local cell slots") {
+TEST_CASE("[core][manager][snapshot] Stream callbacks and merge with rank-local cell slots") {
   struct Data {
     std::size_t slot = 0;
     double getLoad(bool is_leaf, const std::shared_ptr<void>) const { return is_leaf ? 1. : 0.; }
@@ -595,11 +595,24 @@ TEST_CASE("[core][manager][snapshot] Stream callbacks with rank-local cell slots
     CHECK(empty_tree.countCells() == 3);
     CHECK(values.at(empty_tree.getRootCells()[0]->getChildCell(1)->getCellData().slot) == 20.);
 
-    auto restored_tree = reader.readMetaAndRestoreFromString(first_snapshot);
+    auto merged = reader.readMetaAndRestoreFromString(first_snapshot);
+    std::istringstream input(second_snapshot);
+    unsigned splits = 0;
+    reader.readMetaAndMerge(input, merged,
+      [&](const auto &cell) {
+        ++splits;
+        CHECK(values.at(cell->getCellData().slot) == 20.);
+      },
+      [](const auto &cell, const auto &other) {
+        if (!cell->isOwned() && other->isOwned())
+          cell->getCellData().slot = other->getCellData().slot;
+      }
+    );
+    CHECK(splits == 1);
     std::vector<double> restored;
-    restored_tree.applyToOwnedLeaves([&](const auto &cell, unsigned) {
+    merged.applyToOwnedLeaves([&](const auto &cell, unsigned) {
       restored.push_back(values.at(cell->getCellData().slot));
     });
-    CHECK(restored == std::vector<double>{10.});
+    CHECK(restored == std::vector<double>{10., 21., 22.});
   }
 }

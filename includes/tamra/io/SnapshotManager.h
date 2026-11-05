@@ -99,6 +99,7 @@ class SnapshotManager {
   TreeType readMetaAndRestore(std::istream& is);
   // Read the snapshot metadata and merge the tree from an input stream
   void readMetaAndMerge(std::istream& is, TreeType& tree);
+  void readMetaAndMerge(std::istream& is, TreeType& tree, typename TreeType::ExtrapolationFunctionType extrapolation_function, typename TreeType::MergeFunctionType merge_function);
   // Dump the tree metadata and data to a string representation
   std::string dumpMetaAndTreeToString(const TreeType& tree);
   // Dump the tree metadata and data to a file
