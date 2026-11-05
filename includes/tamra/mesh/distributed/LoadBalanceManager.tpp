@@ -55,9 +55,11 @@ std::pair<bool, std::vector<double>> LoadBalanceManager<CellType, TreeIteratorTy
   return std::make_pair(balancing_needed, loads);
 }
 
-// Parallel meshing at min level
+// Performs load balancing between processes
 template<typename CellType, typename TreeIteratorType>
-void LoadBalanceManager<CellType, TreeIteratorType>::loadBalance(const std::vector<std::shared_ptr<CellType>> &root_cells, TreeIteratorType &iterator, const double max_relative_load_imbalance, ExtrapolationFunctionType extrapolation_function) const {
+template<typename TransferType>
+void LoadBalanceManager<CellType, TreeIteratorType>::loadBalance(const std::vector<std::shared_ptr<CellType>> &root_cells, TreeIteratorType &iterator, const double max_relative_load_imbalance, ExtrapolationFunctionType extrapolation_function, const TransferType &transfer) const {
+  tamra::detail::validate_cell_transfer(transfer, size);
   // If only one process, nothing to do
   if (size == 1)
     return;
@@ -106,7 +108,7 @@ void LoadBalanceManager<CellType, TreeIteratorType>::loadBalance(const std::vect
   //std::cout << std::endl;
 
   // Exchange and create load balancing cells
-	exchangeAndCreateCells(cells_to_send, iterator, extrapolation_function);
+  exchangeAndCreateCells(cells_to_send, iterator, extrapolation_function, transfer);
 
   // Backpropagate flags from leaf to all cells
   for (const auto &root_cell : root_cells)
@@ -200,7 +202,8 @@ std::vector<std::vector<std::shared_ptr<CellType>>> LoadBalanceManager<CellType,
 
 // Exchange cells structure and data
 template<typename CellType, typename TreeIteratorType>
-void LoadBalanceManager<CellType, TreeIteratorType>::exchangeAndCreateCells(const std::vector<std::vector<std::shared_ptr<CellType>>> &cells_to_send, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function) const {
+template<typename TransferType>
+void LoadBalanceManager<CellType, TreeIteratorType>::exchangeAndCreateCells(const std::vector<std::vector<std::shared_ptr<CellType>>> &cells_to_send, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function, const TransferType &transfer) const {
   // For the first cell we sent the cell ID to be able to locate it.
   // For the lacking ines only the level is set to avoid redundant information.
   std::vector<std::vector<unsigned>> cells_structure_to_send(size);
@@ -219,50 +222,37 @@ void LoadBalanceManager<CellType, TreeIteratorType>::exchangeAndCreateCells(cons
       }
   }
 
-  // Gather cell data in a vector for sharing between process
-  std::vector<std::vector<std::unique_ptr<ParallelData>>> all_cell_data(size);
-  {
-    for (unsigned p{0}; p<size; ++p) {
-      all_cell_data[p].reserve(cells_to_send[p].size());
-      for (size_t i{0}; i<cells_to_send[p].size(); ++i)
-        all_cell_data[p].push_back(std::make_unique<typename CellType::CellDataType>(cells_to_send[p][i]->getCellData()));
-    }
-  }
-
   //std::cout << "P_" << rank << ": send structure ";
   //display_vector(std::cout, cells_structure_to_send) << std::endl;
 
   // Exchange tree structure
   std::vector<std::vector<unsigned>> cells_structure_recv(size);
-  vector_alltoallv<unsigned>(cells_structure_to_send, cells_structure_recv);
-
-  // Exchange cell data
-  std::vector<std::unique_ptr<ParallelData>> all_cell_data_recv;
-  vector_data_alltoallv(all_cell_data, all_cell_data_recv, []() {
-    return std::make_unique<typename CellType::CellDataType>();
-  });
+  tamra::detail::exchange_cell_buffers(cells_structure_to_send, cells_structure_recv);
 
   //std::cout << "P_" << rank << ": recv structure";
   //display_vector(std::cout, cells_structure_recv) << std::endl;
 
-  { // Create received cells and set leaf flags to this proc
+  // Create received cells and set leaf flags to this proc
+  tamra::detail::exchange_cell_data(cells_to_send, transfer, [&](const auto &unpack) {
+    auto receive_cell = [&]() {
+      const auto &cell = iterator.getCell();
+      cell->markOwnedRecurs();
+      unpack(cell);
+      if (!cell->isLeaf())
+        cell->extrapolateRecurs(extrapolation_function);
+    };
+
     std::vector<unsigned> first_cell_id, cell_levels;
     const unsigned cell_id_size = iterator.getCellIdManager().getCellIdSize();
-    unsigned cell_counter = 0;
     for (unsigned p{0}; p<size; ++p)
       if (cells_structure_recv[p].size()) {
         // Insert the first cell ID
+        if (cells_structure_recv[p].size() < cell_id_size)
+          throw std::runtime_error("LoadBalanceManager: incomplete first cell ID");
         uncompressCellStructure(cells_structure_recv[p], first_cell_id, cell_levels, cell_id_size);
         // Create the first cell and assign it to this proc
         iterator.toCellId(first_cell_id, true, extrapolation_function);
-        iterator.getCell()->markOwnedRecurs();
-        // Set first cell data
-        iterator.getCell()->setCellData(std::unique_ptr<typename CellType::CellDataType>(
-          static_cast<typename CellType::CellDataType*>(all_cell_data_recv[cell_counter++].release())
-        ));
-        if (!iterator.getCell()->isLeaf())
-          // Call extrapolation function on non-leaf cells
-          iterator.getCell()->extrapolateRecurs(extrapolation_function);
+        receive_cell();
         // Insert the other cells levels
         for (const unsigned &cell_level : cell_levels) {
           iterator.next(cell_level);
@@ -271,19 +261,10 @@ void LoadBalanceManager<CellType, TreeIteratorType>::exchangeAndCreateCells(cons
               iterator.getCell()->split(max_level, extrapolation_function);
             iterator.toLeaf(cell_level);
           }
-          iterator.getCell()->markOwnedRecurs();
-
-          // Set cell data
-          iterator.getCell()->setCellData(std::unique_ptr<typename CellType::CellDataType>(
-            static_cast<typename CellType::CellDataType*>(all_cell_data_recv[cell_counter++].release())
-          ));
-
-          if (!iterator.getCell()->isLeaf())
-            // Call extrapolation function on non-leaf cells
-            iterator.getCell()->extrapolateRecurs(extrapolation_function);
+          receive_cell();
         }
       }
-  }
+  });
 }
 
 // Compress the structure of cells (1 cell ID + other cell levels)

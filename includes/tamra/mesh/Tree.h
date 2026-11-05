@@ -136,6 +136,11 @@ class Tree {
     ExtrapolationFunctionType extrapolation_function = [](const std::shared_ptr<CellType> &cell) { (void)cell; },
     const double max_relative_load_imbalance = 0.1
   );
+  void loadBalance(
+    ExtrapolationFunctionType extrapolation_function,
+    const double max_relative_load_imbalance,
+    const CellTransferType &transfer
+  );
 
   //--- Propagating -------------------------------------------//
   void propagate() {}

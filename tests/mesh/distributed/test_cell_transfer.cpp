@@ -122,6 +122,83 @@ TEST_CASE("[core][transfer] Refresh ghost slots before extrapolating the receive
   }
 }
 
+TEST_CASE("[core][transfer] Load balance variable records from one rank into empty partitions") {
+  const unsigned rank = mpi_rank(), size = mpi_size();
+  TreeType tree(1, 4, rank, size);
+  auto root = std::make_shared<CellType>(nullptr);
+  tree.createRootCells({RootCellEntry<CellType>{root}});
+  LocalStore store(rank);
+  if (rank == 0 || size == 2) {
+    for (const auto &child : root->getChildCells())
+      child->split(4);
+    for (const auto &child : root->getChildCells())
+      for (const auto &grandchild : child->getChildCells())
+        grandchild->split(4);
+  }
+  if (rank == 0) {
+    tree.applyToOwnedLeaves([&](const auto &cell, unsigned i) {
+      for (unsigned j{0}; j<i%3; ++j)
+        store.append(cell->getCellData(), 10*i+j, i+0.25*j);
+    });
+  } else {
+    // Both the first and the last incoming record land on non-leaf cells.
+    if (size == 2)
+      for (const auto &parent : root->getChildCell(1)->getChildCells())
+        parent->getChildCell(1)->split(4);
+    root->markRemoteRecurs();
+  }
+
+  const auto transfer = store.transfer();
+  unsigned extrapolations = 0;
+  tree.loadBalance([&](const auto &cell) {
+    if (cell->getLevel() == 3) {
+      ++extrapolations;
+      for (const auto &child : cell->getChildCells())
+        child->getCellData().slots = cell->getCellData().slots;
+    }
+  }, 0., transfer);
+  CHECK(store.preparations == (size > 1 ? 1 : 0));
+  if (rank == 0) {
+    CHECK(store.sizes.empty());
+    CHECK((tree.countOwnedLeaves() < 8) == (size > 1));
+  }
+  if (size == 2 && rank == 1) {
+    CHECK(store.sizes == std::vector<unsigned>{4, 0, 2});
+    CHECK(extrapolations == 2);
+  }
+
+  unsigned local[8]{}, owners[8]{};
+  for (unsigned i{0}; i<8; ++i) {
+    const auto parent = root->getChildCell(i/4)->getChildCell((i/2)%2);
+    if (!parent || parent->isLeaf())
+      continue;
+    const auto cell = parent->getChildCell(i%2);
+    if (!cell->isOwned())
+      continue;
+    ++local[i];
+    const auto &slots = cell->getCellData().slots;
+    CHECK(slots.size() == i%3);
+    if (!cell->isLeaf())
+      for (const auto &child : cell->getChildCells()) {
+        CHECK(child->isOwned());
+        CHECK(child->getCellData().slots == slots);
+      }
+    for (unsigned j{0}; j<slots.size(); ++j) {
+      CHECK(slots[j] >= 100*rank);
+      CHECK(store.ids.at(slots[j]) == 10*i+j);
+      CHECK(store.values.at(slots[j]) == i+0.25*j);
+    }
+  }
+  array_sum_allreduce(local, owners, 8);
+  for (auto count : owners)
+    CHECK(count == 1);
+
+  const auto owned = tree.countOwnedLeaves();
+  tree.loadBalance([](const auto &) {}, size, transfer);
+  CHECK(tree.countOwnedLeaves() == owned);
+  CHECK(store.preparations == (size > 1 ? 1 : 0));
+}
+
 TEST_CASE("[core][transfer] Empty ranks participate and agree on the exchange interface") {
   const unsigned rank = mpi_rank(), size = mpi_size();
   Tree<Cell<2>> tree(1, 1, rank, size);
@@ -164,6 +241,10 @@ TEST_CASE("[core][transfer] All ranks report missing or failing callbacks") {
   if (rank == 0)
     transfer.unpack = {};
   CHECK_THROWS_AS(tree.exchangeGhostValues(task, {}, transfer), std::invalid_argument);
+  transfer = store.transfer();
+  if (rank == 0)
+    transfer.pack = {};
+  CHECK_THROWS_AS(tree.loadBalance({}, 0., transfer), std::invalid_argument);
   if (size > 1) {
     transfer = store.transfer();
     if (rank == 0)

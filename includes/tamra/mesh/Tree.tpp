@@ -146,6 +146,11 @@ void Tree<CellType, TreeIteratorType>::loadBalance(ExtrapolationFunctionType ext
 	TreeIteratorType iterator(root_cells, max_level);
   return load_balance_manager.loadBalance(root_cells, iterator, max_relative_load_imbalance, extrapolation_function);
 }
+template<typename CellType, typename TreeIteratorType>
+void Tree<CellType, TreeIteratorType>::loadBalance(ExtrapolationFunctionType extrapolation_function, const double max_relative_load_imbalance, const CellTransferType &transfer) {
+  TreeIteratorType iterator(root_cells, max_level);
+  load_balance_manager.loadBalance(root_cells, iterator, max_relative_load_imbalance, extrapolation_function, transfer);
+}
 
 // Count the number of owned leaf cells
 template<typename CellType, typename TreeIteratorType>
