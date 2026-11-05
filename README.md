@@ -245,6 +245,48 @@ To run tests from the parent build directory, include `CTest` in the parent
 whether TAMRA adds its tests. Keep MPI discovery in the parent as well if other
 application targets use `MPI::MPI_CXX` directly.
 
+### Cell data in application storage
+
+The default tree operations continue to use the cell's vector methods. For
+rank-local storage, pass a `CellTransfer<Data>` from
+`<tamra/mesh/distributed/CellTransfer.h>`. A plain payload can keep local
+indices and supply `getLoad(bool, std::shared_ptr<void>) const` for balancing.
+Here `Data::slot` is an initially empty `std::optional<std::size_t>` and
+`values` is a rank-local `std::vector<double>`. Senders already have a slot.
+
+```cpp
+CellTransfer<Data> transfer;
+transfer.pack = [&values](const Data &data, std::vector<double> &buffer) {
+  buffer.push_back(values.at(data.slot.value()));
+};
+transfer.unpack = [&values](Data &data, CellPayloadView view) {
+  if (view.size != 1)
+    throw std::runtime_error("Expected one value per cell");
+  if (!data.slot) {
+    values.emplace_back();
+    data.slot = values.size() - 1;
+  }
+  values.at(*data.slot) = view.buffer[view.offset];
+};
+tree.exchangeGhostValues(task, extrapolate, transfer);
+tree.loadBalance(extrapolate, threshold, transfer);
+```
+
+For variable records, `prepareReceive` can reserve storage once using the
+incoming lengths in unpack order, as in the
+[external storage test](tests/mesh/distributed/test_cell_transfer.cpp).
+All lengths and offsets count doubles.
+Use the same overload on all ranks. Keep captures and outgoing data alive
+through the call, including data for cells already marked remote. Append in
+`pack`, replace in `unpack`, and consume the view before returning.
+
+Snapshots use separate stream callbacks. Pass a `SnapshotManager<TreeType>::CellSnapshot`
+pair as the fourth constructor argument and keep its captures alive while the
+manager uses them. To combine partitions without the default vector methods,
+call `readMetaAndMerge(input, tree, extrapolate, merge)`. The merge callback
+can copy incoming owned data into remote cells before the tree reconciles
+different refinement levels.
+
 ---
 
 ## Documentation
