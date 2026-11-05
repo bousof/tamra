@@ -534,3 +534,72 @@ TEST_CASE("[core][manager][snapshot] Snapshot of a quadtree with cell data (rest
   core::manager::snapshot::check_cells_data(cell_a, A_restored);
   core::manager::snapshot::check_cells_data(cell_b, B_restored);
 }
+
+TEST_CASE("[core][manager][snapshot] Stream callbacks with rank-local cell slots") {
+  struct Data {
+    std::size_t slot = 0;
+    double getLoad(bool is_leaf, const std::shared_ptr<void>) const { return is_leaf ? 1. : 0.; }
+  };
+  using CellType = Cell<2, 0, 0, Data>;
+  using TreeType = Tree<CellType>;
+  using Manager = SnapshotManager<TreeType>;
+
+  for (bool binary : {false, true}) {
+    std::vector<double> values{0., 10., 20., 21., 22.};
+    Manager::CellSnapshot snapshot;
+    snapshot.dump = [&](const Data &data, std::ostream &os, bool file_binary) {
+      CHECK(file_binary == binary);
+      CellData scalar;
+      scalar.setValue(values.at(data.slot));
+      scalar.dump(os, file_binary);
+    };
+    snapshot.restore = [&](Data &data, std::istream &is, bool file_binary) {
+      CHECK(file_binary == binary);
+      CellData scalar;
+      scalar.restore(is, file_binary);
+      data.slot = values.size();
+      values.push_back(scalar.getValue());
+    };
+
+    TreeType first(1, 2, 0, 2), second(1, 2, 1, 2);
+    auto a = std::make_shared<CellType>(nullptr), b = std::make_shared<CellType>(nullptr);
+    first.createRootCells({RootCellEntry<CellType>{a}});
+    second.createRootCells({RootCellEntry<CellType>{b}});
+    a->getChildCell(1)->markRemote();
+    a->getChildCell(0)->getCellData().slot = 1;
+    b->getChildCell(0)->markRemote();
+    auto right = b->getChildCell(1);
+    right->getCellData().slot = 2;
+    right->split(2);
+    right->getChildCell(0)->getCellData().slot = 3;
+    right->getChildCell(1)->getCellData().slot = 4;
+
+    Manager writer_a(0, 2, binary, snapshot), writer_b(1, 2, binary, snapshot);
+    const auto first_snapshot = writer_a.dumpMetaAndTreeToString(first);
+    const auto second_snapshot = writer_b.dumpMetaAndTreeToString(second);
+    std::stringstream empty;
+    writer_b.dumpMetaAndEmptyPartitionTree(second, empty);
+
+    // The default stream methods and the custom callbacks produce the same bytes.
+    SnapshotManager<Tree<Cell<2>>> legacy(1, 2, binary);
+    auto legacy_tree = legacy.readMetaAndRestoreFromString(second_snapshot);
+    CHECK(legacy.dumpMetaAndTreeToString(legacy_tree) == second_snapshot);
+    std::stringstream legacy_empty;
+    legacy.dumpMetaAndEmptyPartitionTree(legacy_tree, legacy_empty);
+    CHECK(legacy_empty.str() == empty.str());
+
+    values.assign(8, -1.);
+    Manager reader(0, 1, !binary, snapshot);
+    auto empty_tree = reader.readMetaAndRestore(empty);
+    CHECK(empty_tree.isEmpty());
+    CHECK(empty_tree.countCells() == 3);
+    CHECK(values.at(empty_tree.getRootCells()[0]->getChildCell(1)->getCellData().slot) == 20.);
+
+    auto restored_tree = reader.readMetaAndRestoreFromString(first_snapshot);
+    std::vector<double> restored;
+    restored_tree.applyToOwnedLeaves([&](const auto &cell, unsigned) {
+      restored.push_back(values.at(cell->getCellData().slot));
+    });
+    CHECK(restored == std::vector<double>{10.});
+  }
+}

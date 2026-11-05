@@ -8,10 +8,21 @@
 // Constructor
 template<typename TreeType>
 SnapshotManager<TreeType>::SnapshotManager(const unsigned rank, const unsigned size, const bool binary)
+: SnapshotManager(rank, size, binary, {
+    [](const CellDataType &data, std::ostream &os, bool binary) { data.dump(os, binary); },
+    [](CellDataType &data, std::istream &is, bool binary) { data.restore(is, binary); }
+  }) {}
+
+template<typename TreeType>
+SnapshotManager<TreeType>::SnapshotManager(const unsigned rank, const unsigned size, const bool binary, CellSnapshot cell_snapshot)
 : rank(rank),
   size(size),
   binary(binary),
-  metadata() {}
+  cell_snapshot(std::move(cell_snapshot)),
+  metadata() {
+  if (!this->cell_snapshot.dump || !this->cell_snapshot.restore)
+    throw std::invalid_argument("SnapshotManager: both dump and restore are required");
+}
 
 
 //-----------------------------------------------------------//
@@ -392,28 +403,28 @@ void SnapshotManager<TreeType>::restoreLeafCellsWithIterator(TreeType& tree, std
 
 // Dump the tree cells data to an output stream
 template<typename TreeType>
-void SnapshotManager<TreeType>::dumpCellData(const TreeType& tree, std::ostream& os) {
-  using CellType = typename TreeType::CellType;
+void SnapshotManager<TreeType>::dumpCellData(const TreeType& tree, std::ostream& os, const bool empty_partition) {
+  // Empty partitions only restore the root cells and their first level.
+  unsigned cell_count = 0;
+  if (empty_partition)
+    tree.applyToAllCells([&cell_count](const std::shared_ptr<CellType> &cell, unsigned) {
+      if (cell->getLevel() <= 1)
+        ++cell_count;
+    });
+  else
+    cell_count = tree.countCells();
 
-  os << "CELL_DATA " << tree.countCells() << "\n";
-  if (this->binary) {
-    tree.applyToAllCells(
-      [&os](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-        cell->getCellData().dump(os, true);
-      }
-    );
-  } else {
-    unsigned counter{0};
-    tree.applyToAllCells(
-      [&os, &counter](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-        cell->getCellData().dump(os, false);
-        if (++counter%10==0)
-          os << "\n";
-      }
-    );
-    if (counter%10!=0)
+  os << "CELL_DATA " << cell_count << "\n";
+  unsigned counter{0};
+  tree.applyToAllCells([&](const std::shared_ptr<CellType> &cell, unsigned) {
+    if (empty_partition && cell->getLevel() > 1)
+      return;
+    cell_snapshot.dump(cell->getCellData(), os, binary);
+    if (!binary && ++counter%10==0)
       os << "\n";
-  }
+  });
+  if (!binary && counter%10!=0)
+    os << "\n";
 }
 
 // Restore the tree cells data from an input stream
@@ -429,13 +440,9 @@ void SnapshotManager<TreeType>::restoreCellData(TreeType& tree, std::istream& is
     throw std::runtime_error("SnapshotManager::restoreCellData: cell count mismatch");
   if (cell_count > 0) {
     // Restore the tree cells
-    const bool binary = this->metadata.binary;
-    tree.applyToAllCells(
-      [&is, &binary](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-        // Restoring the values of the cells
-        cell->getCellData().restore(is, binary);
-      }
-    );
+    tree.applyToAllCells([this, &is](const std::shared_ptr<CellType> &cell, unsigned) {
+      cell_snapshot.restore(cell->getCellData(), is, metadata.binary);
+    });
   }
 }
 
@@ -464,7 +471,7 @@ void SnapshotManager<TreeType>::dumpEmptyPartitionTree(const TreeType& tree, std
   os << "TAMRA_SNAPSHOT_DATA\n";
   dumpRootCells(tree, os);
   dumpEmptyPartitionLeafCells(tree, os);
-  dumpEmptyPartitionCellData(tree, os);
+  dumpCellData(tree, os, true);
 }
 
 // Dump the empty partition tree leaf cells structure to an output stream
@@ -499,43 +506,4 @@ void SnapshotManager<TreeType>::dumpEmptyPartitionLeafCells(const TreeType& tree
   for (unsigned leaf_level : leaf_levels)
     os << " " << leaf_level;
   os << "\n";
-}
-
-// Dump the empty partition tree cells data to an output stream
-template<typename TreeType>
-void SnapshotManager<TreeType>::dumpEmptyPartitionCellData(const TreeType& tree, std::ostream& os) {
-  using CellType = typename TreeType::CellType;
-
-  // Count cells up to level 1, which is the structural subset restored on empty partitions.
-  unsigned level_1_cell_count = 0;
-  tree.applyToAllCells(
-    [&level_1_cell_count](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-      if (cell->getLevel() <= 1)
-        level_1_cell_count++;
-    }
-  );
-
-  // Dump the data associated with that structural subset.
-  os << "CELL_DATA " << level_1_cell_count << "\n";
-  if (this->binary) {
-    tree.applyToAllCells(
-      [&os](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-        if (cell->getLevel() <= 1)
-          cell->getCellData().dump(os, true);
-      }
-    );
-  } else {
-    unsigned counter{0};
-    tree.applyToAllCells(
-      [&os, &counter](const std::shared_ptr<CellType> &cell, unsigned) mutable {
-        if (cell->getLevel() <= 1) {
-          cell->getCellData().dump(os, false);
-          if (++counter%10==0)
-            os << "\n";
-        }
-      }
-    );
-    if (counter%10!=0)
-      os << "\n";
-  }
 }

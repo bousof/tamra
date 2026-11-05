@@ -10,6 +10,7 @@
 
 #include <array>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <istream>
 #include <memory>
@@ -18,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <tamra/mesh/traversal/tree_iterator_types.h>
@@ -50,18 +52,28 @@ class SnapshotMetadata {
 template<typename TreeType>
 class SnapshotManager {
   using CellType = typename TreeType::CellType;
+  using CellDataType = typename CellType::CellDataType;
   static constexpr unsigned VERSION_NUMBER = 1;
   static constexpr unsigned SUBVERSION_NUMBER = 0;
+
+ public:
+  struct CellSnapshot {
+    std::function<void(const CellDataType&, std::ostream&, bool)> dump;
+    std::function<void(CellDataType&, std::istream&, bool)> restore;
+  };
 
   //-----------------------------------------------------------//
   //  VARIABLES                                                //
   //-----------------------------------------------------------//
+ private:
   // Process rank
   const unsigned rank;
   // Number of process
   const unsigned size;
   // Binary file format
   const bool binary;
+  // Cell stream callbacks
+  CellSnapshot cell_snapshot;
   // Metadata
   SnapshotMetadata metadata;
 
@@ -71,6 +83,7 @@ class SnapshotManager {
  public :
   // Constructor
   SnapshotManager(const unsigned rank, const unsigned size, const bool binary = false);
+  SnapshotManager(const unsigned rank, const unsigned size, const bool binary, CellSnapshot cell_snapshot);
   // Destructor
   ~SnapshotManager() = default;
 
@@ -123,7 +136,7 @@ class SnapshotManager {
   template<typename IteratorType>
   void restoreLeafCellsWithIterator(TreeType& tree, std::istream& is);
   // Dump the tree cells data to an output stream
-  void dumpCellData(const TreeType& tree, std::ostream& os);
+  void dumpCellData(const TreeType& tree, std::ostream& os, const bool empty_partition = false);
   // Restore the tree cells data from an input stream
   void restoreCellData(TreeType& tree, std::istream& is);
   // Set a parent to belong to this rank if any child does, otherwise mark it as non-owned
@@ -132,8 +145,6 @@ class SnapshotManager {
   void dumpEmptyPartitionTree(const TreeType& tree, std::ostream& os);
   // Dump the canonical empty-partition leaf topology to an output stream
   void dumpEmptyPartitionLeafCells(const TreeType& tree, std::ostream& os);
-  // Dump the canonical empty-partition cell data to an output stream
-  void dumpEmptyPartitionCellData(const TreeType& tree, std::ostream& os);
 };
 
 #include "SnapshotManager.tpp"
