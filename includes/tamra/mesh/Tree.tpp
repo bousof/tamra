@@ -121,11 +121,16 @@ typename Tree<CellType, TreeIteratorType>::GhostManagerTaskType Tree<CellType, T
   return ghost_manager.buildGhostLayer(root_cells, iterator, directions, extrapolation_function);
 }
 
-// Creation of ghost cells
+// Exchange ghost cell values
 template<typename CellType, typename TreeIteratorType>
 void Tree<CellType, TreeIteratorType>::exchangeGhostValues(GhostManagerTaskType &task, ExtrapolationFunctionType extrapolation_function) {
   TreeIteratorType iterator(root_cells, max_level);
   ghost_manager.exchangeGhostValues(task, iterator, extrapolation_function);
+}
+template<typename CellType, typename TreeIteratorType>
+void Tree<CellType, TreeIteratorType>::exchangeGhostValues(GhostManagerTaskType &task, ExtrapolationFunctionType extrapolation_function, const CellTransferType &transfer) {
+  TreeIteratorType iterator(root_cells, max_level);
+  ghost_manager.exchangeGhostValues(task, iterator, extrapolation_function, transfer);
 }
 
 // Coarse all the cells for which all child are set to be coarsened

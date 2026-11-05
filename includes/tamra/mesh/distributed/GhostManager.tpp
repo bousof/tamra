@@ -169,37 +169,21 @@ void GhostManager<CellType, TreeIteratorType>::updateGhostLayer(GhostManagerTask
 
 // Update ghost cells and exchange values for solving conflicts
 template<typename CellType, typename TreeIteratorType>
-void GhostManager<CellType, TreeIteratorType>::exchangeGhostValues(GhostManagerTaskType &task, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function) const {
+template<typename TransferType>
+void GhostManager<CellType, TreeIteratorType>::exchangeGhostValues(GhostManagerTaskType &task, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function, const TransferType &transfer) const {
+  tamra::detail::validate_cell_transfer(transfer, size);
   // If only one process, nothing to do
   if (size == 1)
     return;
 
-  // Gather cell data in a vector for sharing between process
-  std::vector<std::vector<std::unique_ptr<ParallelData>>> all_cell_data(size);
-  for (unsigned p{0}; p<size; ++p) {
-    all_cell_data[p].reserve(task.getCellsToSend()[p].size());
-    for (const auto &cell : task.getCellsToSend()[p])
-      all_cell_data[p].push_back(std::make_unique<typename CellType::CellDataType>(cell->getCellData()));
-  }
-
-  // Exchange cell data
-  std::vector<std::unique_ptr<ParallelData>> all_cell_data_recv;
-  vector_data_alltoallv(all_cell_data, all_cell_data_recv, []() {
-    return std::make_unique<typename CellType::CellDataType>();
-  });
-
   // Set cell data to received cells and call extrapolation function on non-leaf cells
-  const std::vector<std::shared_ptr<CellType>> &cells_to_recv = task.getCellsToRecv();
-  for (size_t i{0}; i<cells_to_recv.size(); ++i) {
-    // Set cell data
-    cells_to_recv[i]->setCellData(std::unique_ptr<typename CellType::CellDataType>(
-      static_cast<typename CellType::CellDataType*>(all_cell_data_recv[i].release())
-    ));
-
-    if (!cells_to_recv[i]->isLeaf())
-      // Call extrapolation function on non-leaf cells
-      cells_to_recv[i]->extrapolateRecurs(extrapolation_function);
-  }
+  tamra::detail::exchange_cell_data(task.getCellsToSend(), transfer, [&](const auto &unpack) {
+    for (const auto &cell : task.getCellsToRecv()) {
+      unpack(cell);
+      if (!cell->isLeaf())
+        cell->extrapolateRecurs(extrapolation_function);
+    }
+  });
 
   // If the task is not finished, continue unfinished task to resolve conflicts
   if (!task.is_finished)

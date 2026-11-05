@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 
+#include <tamra/mesh/distributed/CellTransfer.h>
 #include <tamra/parallel/allgather.h>
 #include <tamra/parallel/alltoallv.h>
 
@@ -84,7 +85,8 @@ class GhostManager {
   // Update ghost cells and exchange values for solving conflicts
 	void updateGhostLayer(GhostManagerTaskType &task, TreeIteratorType &iterator) const;
   // Exchange ghost cell values
-	void exchangeGhostValues(GhostManagerTaskType &task, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function = [](const std::shared_ptr<CellType> &cell) { (void)cell; }) const;
+  template<typename TransferType = tamra::detail::DefaultCellTransfer>
+  void exchangeGhostValues(GhostManagerTaskType &task, TreeIteratorType &iterator, ExtrapolationFunctionType extrapolation_function = [](const std::shared_ptr<CellType> &cell) { (void)cell; }, const TransferType &transfer = {}) const;
   // Share the partitions start and end cells
   void sharePartitions(std::vector<std::vector<unsigned>> &begin_ids, std::vector<std::vector<unsigned>> &end_ids, TreeIteratorType &iterator) const;
  private:

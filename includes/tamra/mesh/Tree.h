@@ -18,6 +18,7 @@
 #include <tamra/mesh/adaptation/MinLevelMeshManager.h>
 #include <tamra/mesh/adaptation/RefinementManager.h>
 #include <tamra/mesh/Cell.h>
+#include <tamra/mesh/distributed/CellTransfer.h>
 #include <tamra/mesh/distributed/LoadBalanceManager.h>
 #include <tamra/mesh/distributed/GhostManager.h>
 #include <tamra/mesh/RootCellEntry.h>
@@ -28,6 +29,7 @@ template<typename CellTypeT, typename TreeIteratorTypeT = MortonIterator<CellTyp
 class Tree {
  public:
   using CellType = CellTypeT;
+  using CellTransferType = CellTransfer<typename CellType::CellDataType>;
   using LoadBalanceManagerType = LoadBalanceManager<CellType, TreeIteratorTypeT>;
   using CoarseningManagerType = CoarseningManager<CellType>;
   using ExtrapolationFunctionType = std::function<void(const std::shared_ptr<CellType>&)>;
@@ -122,6 +124,11 @@ class Tree {
   void exchangeGhostValues(
     GhostManagerTaskType &task,
     ExtrapolationFunctionType extrapolation_function = [](const std::shared_ptr<CellType> &cell) { (void)cell; }
+  );
+  void exchangeGhostValues(
+    GhostManagerTaskType &task,
+    ExtrapolationFunctionType extrapolation_function,
+    const CellTransferType &transfer
   );
 
   // Redistribute cells among processes to balance computation load
