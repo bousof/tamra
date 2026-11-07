@@ -361,27 +361,22 @@ void Cell<Nx, Ny, Nz, DataType>::applyToNeighborCells(const std::function<void(c
   }
 }
 
+// Face balancing allows larger level differences across edges and corners.
+template<int Nx, int Ny, int Nz, typename DataType>
+void Cell<Nx, Ny, Nz, DataType>::visitNeighborLeaves(const std::shared_ptr<Cell> &cell, const std::shared_ptr<Cell> &neighbor, const unsigned dir, const std::function<void(const std::shared_ptr<Cell>&, const std::shared_ptr<Cell>&, const unsigned&)> &f) {
+  if (!neighbor || neighbor->isLeaf()) {
+    f(cell, neighbor, dir);
+    return;
+  }
+
+  for (const unsigned sibling : ChildAndDirectionTablesType::dir_sibling_numbers[dir])
+    visitNeighborLeaves(cell, neighbor->getChildCell(sibling), dir, f);
+}
+
 // Loop on all neighbor leaf cells in a specific direction and apply a function
 template<int Nx, int Ny, int Nz, typename DataType>
 void Cell<Nx, Ny, Nz, DataType>::applyToDirNeighborLeafCells(const unsigned dir, const std::function<void(const std::shared_ptr<Cell>&, const std::shared_ptr<Cell>&, const unsigned&)> &&f) const {
-  // Get the neighbor cell
-  std::shared_ptr<Cell> neighbor = getNeighborCell(dir);
-
-  // No neighbor cell in this direction
-  if (!neighbor) {
-    f(thisAsSmartPtr(), nullptr, dir);
-    return;
-  }
-
-  // The neighbor leaf cell has the same level
-  if (neighbor->isLeaf()) {
-    f(thisAsSmartPtr(), neighbor, dir);
-    return;
-  }
-
-  // The neighbor cell is higher level so we loop on its children
-  for (const auto &neighbor_child_cell : neighbor->getDirChildCells(dir))
-    f(thisAsSmartPtr(), neighbor_child_cell, dir);
+  visitNeighborLeaves(thisAsSmartPtr(), getNeighborCell(dir), dir, f);
 }
 
 // Loop on all neighbor leaf cells and apply a function
@@ -389,22 +384,7 @@ template<int Nx, int Ny, int Nz, typename DataType>
 void Cell<Nx, Ny, Nz, DataType>::applyToNeighborLeafCells(const std::function<void(const std::shared_ptr<Cell>&, const std::shared_ptr<Cell>&, const unsigned&)> &&f, const bool only_once, const bool skip_null, const std::vector<int> &directions) const {
   applyToNeighborCells(
     [&f](const std::shared_ptr<Cell> &c, const std::shared_ptr<Cell> &n, const unsigned &dir) {
-      // No neighbor cell in this direction
-      if (!n) {
-        f(c, nullptr, dir);
-        return;
-      }
-
-      // The neighbor leaf cell has the same level
-      if (n->isLeaf()) {
-        f(c, n, dir);
-        return;
-      }
-
-      // The neighbor cell is higher level so we loop on its children
-      for (const auto &neighbor_child_cell : n->getDirChildCells(dir)) {
-        f(c, neighbor_child_cell, dir);
-      }
+      visitNeighborLeaves(c, n, dir, f);
     },
     only_once, // Only once per cell
     skip_null, // Skip nullptr values

@@ -219,6 +219,8 @@ class Cell {
   //Apply extrapolation function to all non-leaf descendent cells recursively
   void extrapolateRecurs(ExtrapolationFunctionType extrapolation_function) const;
  private:
+  // Visit all touching leaves, including deeper edge and corner neighbors.
+  static void visitNeighborLeaves(const std::shared_ptr<Cell> &cell, const std::shared_ptr<Cell> &neighbor, const unsigned dir, const std::function<void(const std::shared_ptr<Cell>&, const std::shared_ptr<Cell>&, const unsigned&)> &f);
   // Verify if neighbors splitting is needed before cell splitting
   bool verifySplitNeighbors(const unsigned max_level);
   // Split neighbors first if needed before cell splitting

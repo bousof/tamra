@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -54,6 +55,49 @@ void initialize_tree_cells_limits(std::shared_ptr<CellType> cell) {
     auto &child_cell_data = cell->getChildCell(n)->getCellData();
     cell_data.extrapolateToChild(child_cell_data, n);
     initialize_tree_cells_limits<CellType>(cell->getChildCell(n));
+  }
+}
+
+// Face balancing allows a touching child across an edge or corner to be
+// split again, so descending just one level can miss neighboring leaves.
+template<typename CellType>
+void check_diagonal_leaves(const std::shared_ptr<CellType> &source, const int dir,
+                           const std::vector<std::shared_ptr<CellType>> &expected) {
+  REQUIRE(source);
+  REQUIRE(source->getLevel() == 1);
+  REQUIRE(source->isLeaf());
+  const auto diagonal = source->getNeighborCell(dir);
+  REQUIRE(diagonal);
+  REQUIRE_FALSE(diagonal->isLeaf());
+  for (const auto &leaf : expected) {
+    REQUIRE(leaf);
+    REQUIRE(leaf->isLeaf());
+  }
+
+  for (const bool directional : {true, false}) {
+    INFO(doctest::String(directional ? "applyToDirNeighborLeafCells" : "applyToNeighborLeafCells") << ", dir = " << dir);
+    std::vector<std::shared_ptr<CellType>> visited;
+    const auto visit = [&](const std::shared_ptr<CellType> &c, const std::shared_ptr<CellType> &n, const unsigned &direction) {
+      CHECK(c == source);
+      CHECK(direction == static_cast<unsigned>(dir));
+      CHECK(n != nullptr);
+      if (n) {
+        INFO("neighbor level = " << n->getLevel());
+        CHECK(n->isLeaf());
+      }
+      visited.push_back(n);
+    };
+
+    if (directional)
+      source->applyToDirNeighborLeafCells(dir, visit);
+    else
+      source->applyToNeighborLeafCells(visit, true, true, {dir});
+
+    CHECK(visited.size() == expected.size());
+    for (const auto &leaf : expected) {
+      INFO("expected level = " << leaf->getLevel() << ", sibling = " << leaf->getSiblingNumber());
+      CHECK(std::count(visited.begin(), visited.end(), leaf) == 1);
+    }
   }
 }
 }
@@ -744,4 +788,78 @@ TEST_CASE("[core][neighbor] Neighbors search (octree, deep)") {
       CHECK(check_octree_cell<Cell3D>(cell, 2*Nx*Nx*Nx*Nx, Ny*Ny*Ny*Ny, Nz*Nz*Nz*Nz));
     }
   );
+}
+
+TEST_CASE("[core][neighbor] Deep diagonal leaves at a 2D corner") {
+  static constexpr int Nx = 2, Ny = 2, Nz = 0;
+  using Cell2D = Cell<Nx,Ny,Nz, core::neighbor::TestCellData<Nx, Ny, Nz>>;
+  const unsigned max_level{3};
+  const int dir{7}; // +x, +y
+
+  auto root = std::make_shared<Cell2D>(nullptr);
+  Tree<Cell2D> tree(1, max_level);
+  tree.createRootCells({RootCellEntry<Cell2D>{root}});
+  tree.meshAtMinLevel();
+
+  // Refine towards the corner shared with child 0
+  auto diagonal = root->getChildCell(3);
+  REQUIRE(diagonal);
+  diagonal->split(max_level);
+  auto corner = diagonal->getChildCell(0);
+  REQUIRE(corner);
+  corner->split(max_level);
+
+  core::neighbor::check_diagonal_leaves(root->getChildCell(0), dir, {corner->getChildCell(0)});
+  root->clear();
+}
+
+TEST_CASE("[core][neighbor] Deep diagonal leaves along a 3D edge") {
+  static constexpr int Nx = 2, Ny = 2, Nz = 2;
+  using Cell3D = Cell<Nx,Ny,Nz, core::neighbor::TestCellData<Nx, Ny, Nz>>;
+  const unsigned max_level{3};
+  const int dir{9}; // +x, +y, free z
+
+  auto root = std::make_shared<Cell3D>(nullptr);
+  Tree<Cell3D> tree(1, max_level);
+  tree.createRootCells({RootCellEntry<Cell3D>{root}});
+  tree.meshAtMinLevel();
+
+  // Split only the lower half of the shared edge along z
+  auto diagonal = root->getChildCell(3);
+  REQUIRE(diagonal);
+  diagonal->split(max_level);
+  auto lower_half = diagonal->getChildCell(0);
+  REQUIRE(lower_half);
+  lower_half->split(max_level);
+
+  core::neighbor::check_diagonal_leaves(root->getChildCell(0), dir, {
+    lower_half->getChildCell(0), lower_half->getChildCell(4), diagonal->getChildCell(4)
+  });
+  root->clear();
+}
+
+TEST_CASE("[core][neighbor] Deep diagonal leaves at a 3D corner") {
+  static constexpr int Nx = 2, Ny = 2, Nz = 2;
+  using Cell3D = Cell<Nx,Ny,Nz, core::neighbor::TestCellData<Nx, Ny, Nz>>;
+  const unsigned max_level{4};
+  const int dir{25}; // +x, +y, +z
+
+  auto root = std::make_shared<Cell3D>(nullptr);
+  Tree<Cell3D> tree(1, max_level);
+  tree.createRootCells({RootCellEntry<Cell3D>{root}});
+  tree.meshAtMinLevel();
+
+  // Refine towards the shared corner down to level 4
+  auto diagonal = root->getChildCell(7);
+  REQUIRE(diagonal);
+  diagonal->split(max_level);
+  auto corner = diagonal->getChildCell(0);
+  REQUIRE(corner);
+  corner->split(max_level);
+  auto inner_corner = corner->getChildCell(0);
+  REQUIRE(inner_corner);
+  inner_corner->split(max_level);
+
+  core::neighbor::check_diagonal_leaves(root->getChildCell(0), dir, {inner_corner->getChildCell(0)});
+  root->clear();
 }
