@@ -1,11 +1,14 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <tamra/mesh/Cell.h>
 #include <tamra/mesh/CellData.h>
+#include <tamra/mesh/ChildAndDirectionTables.h>
 #include <tamra/mesh/RootCellEntry.h>
 #include <tamra/mesh/traversal/CellIdManager.h>
 #include <tamra/mesh/Tree.h>
@@ -99,6 +102,95 @@ void check_diagonal_leaves(const std::shared_ptr<CellType> &source, const int di
       CHECK(std::count(visited.begin(), visited.end(), leaf) == 1);
     }
   }
+}
+
+template<int Nx, int Ny, int Nz>
+void check_neighbor_leaf_bound(const unsigned face_count, const unsigned edge_count, const unsigned total) {
+  using CellType = Cell<Nx, Ny, Nz, TestCellData<Nx, Ny, Nz>>;
+  auto root = std::make_shared<CellType>(nullptr);
+  Tree<CellType> tree(2, 4);
+  tree.createRootCells({RootCellEntry<CellType>{root}});
+  tree.meshAtMinLevel();
+
+  // Save all level-2 neighbors before any refinement changes the mesh.
+  const auto source = root->getChildCell(0)->getChildCell(1 + Nx + Nx*Ny);
+  REQUIRE(source);
+  std::vector<std::shared_ptr<CellType>> neighbors;
+  for (unsigned dir{0}; dir<CellType::volume_neighbor_count; ++dir) {
+    INFO("dir = " << dir);
+    const auto neighbor = source->getNeighborCell(dir);
+    REQUIRE(neighbor);
+    REQUIRE(neighbor != source);
+    REQUIRE(neighbor->getLevel() == 2);
+    REQUIRE(neighbor->isLeaf());
+    REQUIRE(std::count(neighbors.begin(), neighbors.end(), neighbor) == 0);
+    neighbors.push_back(neighbor);
+  }
+  REQUIRE(neighbors.size() == 26);
+
+  // Refine all neighbors once and the twelve edge neighbors twice.
+  for (const auto &neighbor : neighbors)
+    neighbor->split(4);
+  for (unsigned dir{CellType::neighbor_count}; dir<CellType::plane_neighbor_count; ++dir)
+    for (const auto &child : neighbors[dir]->getChildCells())
+      child->split(4);
+  REQUIRE(source->getLevel() == 2);
+  REQUIRE(source->isLeaf());
+
+  // Identify touching leaves independently from their integer extents.
+  auto &limits = root->getCellData();
+  limits.imin = 0; limits.imax = Nx*Nx*Nx*Nx;
+  limits.jmin = 0; limits.jmax = Ny*Ny*Ny*Ny;
+  limits.kmin = 0; limits.kmax = Nz*Nz*Nz*Nz;
+  initialize_tree_cells_limits(root);
+
+  const auto &s = source->getCellData();
+  std::set<std::shared_ptr<CellType>> expected;
+  std::array<unsigned, 4> counts{};
+  tree.applyToOwnedLeaves(
+    [&](const std::shared_ptr<CellType> &cell, const unsigned) {
+      if (cell == source)
+        return;
+      const auto &n = cell->getCellData();
+      if (n.imax < s.imin || n.imin > s.imax ||
+          n.jmax < s.jmin || n.jmin > s.jmax ||
+          n.kmax < s.kmin || n.kmin > s.kmax)
+        return;
+
+      const unsigned touching_axes = (n.imax == s.imin || n.imin == s.imax)
+                                   + (n.jmax == s.jmin || n.jmin == s.jmax)
+                                   + (n.kmax == s.kmin || n.kmin == s.kmax);
+      REQUIRE(touching_axes > 0);
+      ++counts[touching_axes];
+      expected.insert(cell);
+    }
+  );
+  CHECK(counts[1] == face_count);
+  CHECK(counts[2] == edge_count);
+  CHECK(counts[3] == 8);
+  CHECK(expected.size() == total);
+
+  static constexpr unsigned bound = ChildAndDirectionTables<Nx, Ny, Nz>::max_neighbor_leaf_count;
+  for (const bool only_once : {false, true}) {
+    INFO("only_once = " << only_once);
+    std::set<std::shared_ptr<CellType>> visited;
+    unsigned callback_count{0};
+    source->applyToNeighborLeafCells(
+      [&](const std::shared_ptr<CellType> &c, const std::shared_ptr<CellType> &n, const unsigned &) {
+        ++callback_count;
+        CHECK(c == source);
+        REQUIRE(n);
+        CHECK(n->isLeaf());
+        CHECK(visited.insert(n).second);
+      },
+      only_once, true
+    );
+    CHECK(visited == expected);
+    CHECK(callback_count == total);
+    CHECK(callback_count <= bound);
+  }
+  CHECK(bound == total);
+  root->clear();
 }
 }
 
@@ -862,4 +954,18 @@ TEST_CASE("[core][neighbor] Deep diagonal leaves at a 3D corner") {
 
   core::neighbor::check_diagonal_leaves(root->getChildCell(0), dir, {inner_corner->getChildCell(0)});
   root->clear();
+}
+
+TEST_CASE("[core][neighbor] Neighbor leaf count bound (2x2x2)") {
+  core::neighbor::check_neighbor_leaf_bound<2, 2, 2>(24, 48, 80);
+}
+
+TEST_CASE("[core][neighbor] Neighbor leaf count bound (2x3x4)") {
+  core::neighbor::check_neighbor_leaf_bound<2, 3, 4>(52, 116, 176);
+}
+
+TEST_CASE("[core][neighbor] Neighbor leaf count bound (1D and 2D)") {
+  CHECK((ChildAndDirectionTables<2, 0, 0>::max_neighbor_leaf_count) == 2);
+  CHECK((ChildAndDirectionTables<2, 2, 0>::max_neighbor_leaf_count) == 12);
+  CHECK((ChildAndDirectionTables<2, 0, 3>::max_neighbor_leaf_count) == 14);
 }

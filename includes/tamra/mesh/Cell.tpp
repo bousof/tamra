@@ -341,7 +341,8 @@ void Cell<Nx, Ny, Nz, DataType>::applyToNeighborCells(const std::function<void(c
 
   // Cells already seen are saved in this set
   std::unordered_set<Cell*> cell_already_seen;
-  cell_already_seen.reserve(ChildAndDirectionTablesType::max_neighbor_leaf_count);
+  if (only_once)
+    cell_already_seen.reserve(volume_neighbor_count);
 
   // Loop through all directions
   for (const unsigned dir : directions) {

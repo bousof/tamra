@@ -45,9 +45,14 @@ struct ChildAndDirectionTables {
   static constexpr unsigned N12 = N1 * N2;
   static constexpr unsigned N13 = N1 * N3;
   static constexpr unsigned N23 = N2 * N3;
+
+  // Distinct leaves touching a source leaf on a face-balanced mesh with aligned subdivisions.
+  // A face allows one finer level. Two face steps across an edge allow two finer
+  // levels, so each of the four edges parallel to axis i can touch Ni*Ni leaves.
+  // Each corner contributes at most one leaf. Repeated directions can add callbacks.
   static constexpr unsigned max_neighbor_leaf_count_1d = 2;
   static constexpr unsigned max_neighbor_leaf_count_2d = 4 + 2*(N1+N2);
-  static constexpr unsigned max_neighbor_leaf_count_3d = 8 + 4*(N1+N2+N3) + 2*(N1*N2+N1*N3+N2*N3);
+  static constexpr unsigned max_neighbor_leaf_count_3d = 8 + 4*(N1*N1+N2*N2+N3*N3) + 2*(N1*N2+N1*N3+N2*N3);
   static constexpr unsigned max_neighbor_leaf_count = (dimension_count==1) ? max_neighbor_leaf_count_1d :
                                                       (dimension_count==2) ? max_neighbor_leaf_count_2d :
                                                       max_neighbor_leaf_count_3d;
