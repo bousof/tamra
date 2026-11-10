@@ -10,9 +10,6 @@ AbstractTreeIterator<CellType>::AbstractTreeIterator(const std::vector<std::shar
 : root_cells(root_cells),
   max_level(max_level),
   cell_id_manager(root_cells.size(), max_level) {
-  level_partition_sizes.assign(max_level+1, 1);
-  for (int i=(max_level-1); i>=0; --i)
-    level_partition_sizes[i] = level_partition_sizes[i+1] * CellType::child_count;
   index_path.reserve(max_level+1);
   index_path.resize(1);
   index_path[0] = 0;
@@ -35,6 +32,23 @@ std::shared_ptr<CellType> AbstractTreeIterator<CellType>::getCell() const {
 // Get current cell partition
 template<typename CellType>
 const std::pair<int, int>& AbstractTreeIterator<CellType>::getPartition() const {
+  if (!current_cell)
+    return current_cell_partition;
+
+  // Extend the root number and curve orders to the first and last descendants
+  // at max_level without forming the size of the full partition.
+  const auto endpoint = [this](unsigned fill_order) {
+    constexpr unsigned limit = std::numeric_limits<int>::max();
+    unsigned index{0};
+    for (size_t level{0}; level<=max_level; ++level) {
+      const unsigned order = level < order_path.size() ? order_path[level] : fill_order;
+      if (order > limit || index > (limit - order) / CellType::child_count)
+        throw std::overflow_error("Partition exceeds int range in AbstractTreeIterator::getPartition()");
+      index = index * CellType::child_count + order;
+    }
+    return static_cast<int>(index);
+  };
+  current_cell_partition = {endpoint(0), endpoint(CellType::child_count-1)};
   return current_cell_partition;
 }
 
@@ -283,12 +297,6 @@ void AbstractTreeIterator<CellType>::toChild(const unsigned order) {
   current_cell = getChildCellFromOrder(current_cell, order);
   cell_id_manager.toChild(current_cell_id, order);
   //compareID("toChild: ");
-  // Update current cell partition
-  int child_partition_size = level_partition_sizes[order_path.size()-1];
-  current_cell_partition = std::make_pair(
-    current_cell_partition.first + order * child_partition_size,
-    current_cell_partition.first + (order+1) * child_partition_size - 1
-  );
 }
 
 // Put iterator to parent cell
@@ -299,12 +307,6 @@ void AbstractTreeIterator<CellType>::toParent() {
   current_cell = current_cell->getParentOct()->getParentCell();
   cell_id_manager.toParent(current_cell_id);
   //compareID("toParent: ");
-  // Update current cell partition
-  int parent_partition_size = level_partition_sizes[order_path.size()-1];
-  current_cell_partition = std::make_pair(
-    current_cell_partition.first - current_cell_partition.first % parent_partition_size,
-    current_cell_partition.first - current_cell_partition.first % parent_partition_size + parent_partition_size - 1
-  );
 }
 
 // Put iterator to root cell
@@ -317,11 +319,6 @@ void AbstractTreeIterator<CellType>::toRoot(const unsigned root_number) {
   current_cell = root_cells[root_number];
   cell_id_manager.toRoot(current_cell_id, root_number);
   //compareID("toRoot: ");
-  // Update current cell partition
-  current_cell_partition = std::make_pair(
-    root_number * level_partition_sizes[0],
-    (root_number+1) * level_partition_sizes[0] - 1
-  );
 }
 
 // Return the child cell from order and mother cell orientation (obtained by following the curve)

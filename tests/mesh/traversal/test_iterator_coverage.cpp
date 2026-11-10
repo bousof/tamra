@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <tamra/mesh/Cell.h>
@@ -70,11 +73,139 @@ void check_traversal(const std::shared_ptr<CellType> &root, IteratorType &iterat
   root->markOwnedRecurs();
 }
 
+template<typename CellType>
+void check_sparse_traversal(unsigned max_level, unsigned root_count, const std::vector<unsigned> &siblings) {
+  using IteratorType = MortonIterator<CellType, 213>;
+  std::vector<RootCellEntry<CellType>> entries;
+  for (unsigned i{0}; i < root_count; ++i)
+    entries.emplace_back(std::make_shared<CellType>());
+  Tree<CellType, IteratorType> tree(1, max_level);
+  tree.createRootCells(entries);
+
+  // Only the roots are split, regardless of the configured maximum level.
+  std::vector<std::shared_ptr<CellType>> expected, visited;
+  for (const auto &root : tree.getRootCells()) {
+    REQUIRE(root->countLeaves() == siblings.size());
+    for (unsigned sibling : siblings)
+      expected.push_back(root->getChildCell(sibling));
+  }
+  tree.applyToOwnedLeaves([&](const auto &cell, unsigned) {
+    REQUIRE(visited.size() < expected.size());
+    CHECK(cell->isLeaf());
+    visited.push_back(cell);
+  });
+  CHECK(visited == expected);
+
+  IteratorType iterator(tree.getRootCells(), max_level);
+  iterator.toLast();
+  visited.clear();
+  do {
+    REQUIRE(visited.size() < expected.size());
+    visited.push_back(iterator.getCell());
+  } while (iterator.prev());
+  std::reverse(visited.begin(), visited.end());
+  CHECK(visited == expected);
+  for (const auto &root : tree.getRootCells())
+    root->clear();
+}
+
 } // namespace
 
 using TraversalCell1D = Cell<2>;
 using TraversalCell2D = Cell<2, 2>;
 using TraversalCell3D = Cell<2, 2, 2>;
+
+TEST_CASE("[core][traversal] Sparse trees with a high maximum level") {
+  const std::vector<unsigned> octree_order{0, 2, 1, 3, 4, 6, 5, 7};
+  SUBCASE("One octree at level 10") {
+    check_sparse_traversal<TraversalCell3D>(10, 1, octree_order);
+  }
+  SUBCASE("One octree at level 11") {
+    check_sparse_traversal<TraversalCell3D>(11, 1, octree_order);
+  }
+  SUBCASE("Two octrees at level 10") {
+    check_sparse_traversal<TraversalCell3D>(10, 2, octree_order);
+  }
+  SUBCASE("Quadtree at level 16") {
+    check_sparse_traversal<TraversalCell2D>(16, 1, {0, 2, 1, 3});
+  }
+  SUBCASE("Binary tree at level 32") {
+    check_sparse_traversal<TraversalCell1D>(32, 1, {0, 1});
+  }
+}
+
+TEST_CASE("[core][traversal] Traversal and cell IDs beyond the width of size_t") {
+  constexpr unsigned max_level = std::numeric_limits<size_t>::digits + 1;
+  auto root = std::make_shared<TraversalCell3D>();
+  Tree<TraversalCell3D> tree(1, max_level);
+  tree.createRootCells({RootCellEntry<TraversalCell3D>{root}});
+  root->getChildCell(0)->split(max_level);
+
+  MortonIterator<TraversalCell3D, 213> morton(tree.getRootCells(), max_level);
+  HilbertIterator<TraversalCell3D> hilbert(tree.getRootCells(), max_level);
+  morton.toBegin();
+  CHECK_THROWS_AS(morton.getPartition(), std::overflow_error);
+  check_traversal(root, morton);
+  check_traversal(root, hilbert);
+
+  // The first leaves still fit when only the first branch reaches max_level.
+  morton.toIndexPath(std::vector<unsigned>(max_level + 1, 0), true);
+  CHECK(morton.getPartition() == std::make_pair(0, 0));
+  REQUIRE(morton.next());
+  CHECK(morton.getPartition() == std::make_pair(1, 1));
+  root->clear();
+}
+
+TEST_CASE("[core][traversal] Inclusive partitions follow curve order") {
+  auto root = std::make_shared<TraversalCell2D>();
+  Tree<TraversalCell2D> tree(1, 2);
+  tree.createRootCells({RootCellEntry<TraversalCell2D>{root}});
+  root->getChildCell(2)->split(2);
+
+  MortonIterator<TraversalCell2D, 213> iterator(tree.getRootCells(), 2);
+  iterator.toBegin(0);
+  CHECK(iterator.getPartition() == std::make_pair(0, 15));
+  // Sibling 2 is second on this curve, and sibling 1 is third.
+  iterator.toIndexPath({0, 2}, false);
+  CHECK(iterator.getPartition() == std::make_pair(4, 7));
+  iterator.toIndexPath({0, 2, 1}, false);
+  CHECK(iterator.getPartition() == std::make_pair(6, 6));
+  iterator.toLast();
+  CHECK(iterator.getPartition() == std::make_pair(12, 15));
+  root->clear();
+}
+
+TEST_CASE("[core][traversal] Octree partitions at the 32-bit int limit" *
+          doctest::skip(std::numeric_limits<int>::digits != 31)) {
+  using IteratorType = MortonIterator<TraversalCell3D, 213>;
+  auto root_a = std::make_shared<TraversalCell3D>();
+  auto root_b = std::make_shared<TraversalCell3D>();
+  Tree<TraversalCell3D, IteratorType> tree(1, 10);
+  tree.createRootCells({RootCellEntry<TraversalCell3D>{root_a}, RootCellEntry<TraversalCell3D>{root_b}});
+
+  // At level 10 the second root ends exactly at INT_MAX.
+  const auto first = std::make_pair(0, 1073741823);
+  const auto second = std::make_pair(1073741824, 2147483647);
+  IteratorType iterator(tree.getRootCells(), 10);
+  iterator.toLast(0);
+  CHECK(iterator.getPartition() == second);
+
+  // At level 11 only the first two children of the first root fit.
+  IteratorType deeper(tree.getRootCells(), 11);
+  deeper.toBegin(0);
+  CHECK_THROWS_AS(deeper.getPartition(), std::overflow_error);
+  deeper.toBegin();
+  CHECK(deeper.getPartition() == first);
+  REQUIRE(deeper.next());
+  CHECK(deeper.getPartition() == second);
+  REQUIRE(deeper.next());
+  CHECK_THROWS_AS(deeper.getPartition(), std::overflow_error);
+  CHECK(deeper.getCell() == root_a->getChildCell(1));
+  REQUIRE(deeper.prev());
+  CHECK(deeper.getPartition() == second);
+  root_a->clear();
+  root_b->clear();
+}
 
 TEST_CASE_TEMPLATE("[core][traversal] Morton adaptive traversal and ownership", CellType,
                    TraversalCell1D, TraversalCell2D, TraversalCell3D) {

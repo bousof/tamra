@@ -41,11 +41,9 @@ class AbstractTreeIterator {
   std::vector<unsigned> order_path;
   // Current cell pointed by iterator
   std::shared_ptr<CellType> current_cell;
-  // Size of partition for each level
-  std::vector<size_t> level_partition_sizes;
-  // Partition of the current cell
-  std::pair<int, int> current_cell_partition;
-  // Partition of the current cell
+  // Storage for the reference returned by getPartition()
+  mutable std::pair<int, int> current_cell_partition;
+  // ID of the current cell
   std::vector<unsigned> current_cell_id;
   // Cell ID manager
   CellIdManagerType cell_id_manager;
@@ -65,7 +63,9 @@ class AbstractTreeIterator {
  public:
   // Get current cell
   std::shared_ptr<CellType> getCell() const;
-  // Get current cell partition
+  // Get the current cell's inclusive range at max_level. The iterator stores
+  // the result, so query again after moving. Throws std::overflow_error if
+  // either bound does not fit in an int.
   const std::pair<int, int>& getPartition() const;
   // Get current index path
   const std::vector<unsigned>& getIndexPath() const;
