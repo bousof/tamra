@@ -108,7 +108,7 @@ std::vector<unsigned> AbstractTreeIterator<CellType>::getCellIndexPath(const std
 template<typename CellType>
 bool AbstractTreeIterator<CellType>::next(const unsigned sweep_level) {
   unsigned current_order = order_path.back();
-  if (current_order < (CellType::child_count-1)) { // Going to the next sibling
+  if (order_path.size() > 1 && current_order < (CellType::child_count-1)) { // Going to the next sibling
     this->toParent();
     this->toChild(current_order+1);
     toLeaf(sweep_level, false);
@@ -135,7 +135,7 @@ bool AbstractTreeIterator<CellType>::ownedNext(const unsigned sweep_level) {
 template<typename CellType>
 bool AbstractTreeIterator<CellType>::prev(const unsigned sweep_level) {
   unsigned current_order = order_path.back();
-  if (current_order > 0) { // Going to the next sibling
+  if (order_path.size() > 1 && current_order > 0) { // Going to the next sibling
     this->toParent();
     this->toChild(current_order-1);
     toLeaf(sweep_level, true);

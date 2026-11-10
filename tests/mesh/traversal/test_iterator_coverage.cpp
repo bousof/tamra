@@ -109,11 +109,108 @@ void check_sparse_traversal(unsigned max_level, unsigned root_count, const std::
     root->clear();
 }
 
+template<typename CellType, typename IteratorType>
+void check_root_traversal() {
+  Tree<CellType, IteratorType> tree(1, 2);
+  const auto &roots = tree.getRootCells();
+  const auto make_iterator = [&](unsigned root_count) {
+    std::vector<RootCellEntry<CellType>> entries;
+    for (unsigned i{0}; i < root_count; ++i)
+      entries.emplace_back(std::make_shared<CellType>());
+    tree.createRootCells(entries);
+    return IteratorType(roots, 2);
+  };
+
+  const auto check_root = [&](const IteratorType &iterator, unsigned i) {
+    REQUIRE(iterator.getCell() == roots[i]);
+    CHECK(iterator.getIndexPath() == std::vector<unsigned>{i});
+    CHECK(iterator.getOrderPath() == std::vector<unsigned>{i});
+    CHECK(iterator.getCellId() == iterator.getCellId(roots[i]));
+    CHECK(iterator.idToOrderPath(iterator.getCellId()) == std::vector<unsigned>{i});
+    constexpr int width = CellType::child_count * CellType::child_count;
+    const int first = i * width;
+    CHECK(iterator.getPartition() == std::make_pair(first, first + width - 1));
+  };
+
+  SUBCASE("Forward") {
+    auto iterator = make_iterator(2);
+    iterator.toBegin(0);
+    check_root(iterator, 0);
+    REQUIRE(iterator.next(0));
+    check_root(iterator, 1);
+    CHECK_FALSE(iterator.next(0));
+    check_root(iterator, 0);
+
+    // A normal leaf step can also start at a root.
+    REQUIRE(iterator.next());
+    CHECK(iterator.getCell()->isLeaf());
+    CHECK(iterator.getOrderPath() == std::vector<unsigned>{1, 0});
+  }
+  SUBCASE("Reverse") {
+    auto iterator = make_iterator(2);
+    iterator.toLast(0);
+    check_root(iterator, 1);
+    REQUIRE(iterator.prev(0));
+    check_root(iterator, 0);
+    CHECK_FALSE(iterator.prev(0));
+    check_root(iterator, 1);
+
+    REQUIRE(iterator.prev());
+    CHECK(iterator.getCell()->isLeaf());
+    CHECK(iterator.getOrderPath() == std::vector<unsigned>{0, CellType::child_count - 1});
+  }
+  SUBCASE("One root") {
+    auto iterator = make_iterator(1);
+    roots.front()->getChildCell(0)->split(2);
+    iterator.toBegin(0);
+    check_root(iterator, 0);
+    CHECK_FALSE(iterator.next(0));
+    check_root(iterator, 0);
+    iterator.toLast(0);
+    check_root(iterator, 0);
+    CHECK_FALSE(iterator.prev(0));
+    check_root(iterator, 0);
+
+    // Resume normal leaf traversal on the same adaptive tree.
+    check_traversal(roots.front(), iterator);
+  }
+  SUBCASE("Owned subset") {
+    auto iterator = make_iterator(4);
+    roots.front()->markRemoteRecurs();
+    roots.back()->markRemoteRecurs();
+
+    REQUIRE(iterator.toOwnedBegin(0));
+    check_root(iterator, 1);
+    REQUIRE(iterator.ownedNext(0));
+    check_root(iterator, 2);
+    CHECK_FALSE(iterator.ownedNext(0));
+
+    REQUIRE(iterator.toOwnedEnd(0));
+    check_root(iterator, 2);
+    REQUIRE(iterator.ownedPrev(0));
+    check_root(iterator, 1);
+    CHECK_FALSE(iterator.ownedPrev(0));
+  }
+
+  for (const auto &root : roots)
+    root->clear();
+}
+
 } // namespace
 
 using TraversalCell1D = Cell<2>;
 using TraversalCell2D = Cell<2, 2>;
 using TraversalCell3D = Cell<2, 2, 2>;
+
+TEST_CASE_TEMPLATE("[core][traversal] Morton root traversal", CellType,
+                   TraversalCell1D, TraversalCell2D, TraversalCell3D) {
+  check_root_traversal<CellType, MortonIterator<CellType, 213>>();
+}
+
+TEST_CASE_TEMPLATE("[core][traversal] Hilbert root traversal", CellType,
+                   TraversalCell1D, TraversalCell2D, TraversalCell3D) {
+  check_root_traversal<CellType, HilbertIterator<CellType>>();
+}
 
 TEST_CASE("[core][traversal] Sparse trees with a high maximum level") {
   const std::vector<unsigned> octree_order{0, 2, 1, 3, 4, 6, 5, 7};
